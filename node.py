@@ -22,6 +22,20 @@ def build_app():
 
     app = Flask(__name__)
 
+    @app.before_request
+    def drop_partitioned_peers():
+        """Simulated partition, incoming side: reject messages from blocked peers.
+
+        Clients send no X-From-Node header, so they are never blocked.
+        """
+        sender = request.headers.get("X-From-Node")
+        if sender and net.is_blocked(int(sender)):
+            resp = jsonify(error="PARTITIONED")
+            resp.status_code = 503
+            resp.headers["X-Partitioned"] = "1"
+            return resp
+        return None
+
     # Each module mounts its own endpoints
     api.register_routes(app)
     store.register_routes(app)
@@ -36,20 +50,31 @@ def build_app():
             alive=sorted(election.alive_nodes()),
             mapVersion=ownership.version(),
             load=store.load_stats(),
+            network=net.partition_state(),
         )
 
     @app.post("/admin/crash")
     def crash():
+        """Kill this node immediately (no cleanup), like a power failure."""
         log("CRASH_REQUESTED")
         threading.Timer(0.2, lambda: os._exit(1)).start()
         return jsonify(ok=True)
 
     @app.post("/admin/partition")
     def partition():
+        """Cut / heal / slow the link to one peer, or to all peers.
+
+        Body: {"peerId": 2 | "all", "blocked": true|false, "delayMs": 0}
+        One call on a node is enough: it blocks both directions (see net.py).
+        """
         d = request.get_json(force=True)
-        net.set_partition(int(d["peerId"]), bool(d["blocked"]), int(d.get("delayMs", 0)))
-        log("PARTITION", peer=d["peerId"], blocked=d["blocked"], delayMs=d.get("delayMs", 0))
-        return jsonify(ok=True)
+        blocked = bool(d["blocked"])
+        delay = int(d.get("delayMs", 0))
+        peers = config.peers() if d["peerId"] == "all" else [int(d["peerId"])]
+        for p in peers:
+            net.set_partition(p, blocked, delay)
+        log("PARTITION", peers=peers, blocked=blocked, delayMs=delay)
+        return jsonify(ok=True, network=net.partition_state())
 
     election.start()
     balancer.start()
