@@ -1,4 +1,3 @@
-# coordination/Tests/test_election.py
 import time
 import unittest
 from unittest.mock import patch
