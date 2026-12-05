@@ -9,10 +9,15 @@ from coordination import election, ownership
 CHECK_INTERVAL = 2.0      # Poll load_stats() every 2 s
 COOLDOWN_SEC = 6.0        # Wait for 5 s load window to settle after a split/merge
 MIN_SPLIT_SEATS = 2       # Minimum seats in a block required before splitting
+MIN_BLOCK_LIFETIME = 15.0 # A block must exist this long on its owner before it may merge back
+LOW_LOAD_PERIOD = 10.0    # Load must stay below the merge threshold this long before merging
 
 _lock = threading.Lock()
 _started = False
 _last_action_ts: dict[str, float] = {}
+# Hysteresis state (prevents split/merge flapping):
+_owned_since: dict[tuple, float] = {}   # (event_id, first, last) -> when this node first owned it
+_low_since: dict[str, float] = {}       # event_id -> when its load first dropped below merge threshold
 
 
 def _split_threshold() -> float:
@@ -26,6 +31,21 @@ def _merge_threshold() -> float:
 def _in_cooldown(event_id: str, now: float) -> bool:
     last = _last_action_ts.get(event_id, 0.0)
     return (now - last) < COOLDOWN_SEC
+
+
+def _track_ownership(events: dict, now: float) -> None:
+    """Remember when this node started owning each block (new owners after a
+    split have no load history yet, so they must not merge immediately)."""
+    current = set()
+    for event_id, blocks in events.items():
+        for b in blocks:
+            if b.get("owner") == config.MY_ID:
+                key = (event_id, b["seats"][0], b["seats"][1])
+                current.add(key)
+                _owned_since.setdefault(key, now)
+    for key in list(_owned_since):
+        if key not in current:
+            del _owned_since[key]
 
 
 def _evaluate_once() -> None:
@@ -46,12 +66,20 @@ def _evaluate_once() -> None:
     now = time.monotonic()
     split_thresh = _split_threshold()
     merge_thresh = _merge_threshold()
+    _track_ownership(events, now)
 
     for event_id, blocks in events.items():
+        rps = float(stats.get(event_id, 0.0))
+
+        # Low-load streak: starts when load first drops below the merge threshold
+        if rps < merge_thresh:
+            _low_since.setdefault(event_id, now)
+        else:
+            _low_since.pop(event_id, None)
+
         if not blocks or _in_cooldown(event_id, now):
             continue
 
-        rps = float(stats.get(event_id, 0.0))
         my_blocks = [b for b in blocks if b.get("owner") == config.MY_ID]
         if not my_blocks:
             continue
@@ -67,8 +95,9 @@ def _evaluate_once() -> None:
                     _last_action_ts[event_id] = now
             continue
 
-        # 2. Low load & event is split across nodes -> merge secondary block back
-        if rps < merge_thresh and len(blocks) > 1:
+        # 2. Low load for long enough & event is split -> merge secondary block back
+        low_for = now - _low_since.get(event_id, now)
+        if rps < merge_thresh and len(blocks) > 1 and low_for >= LOW_LOAD_PERIOD:
             ordered = sorted(blocks, key=lambda b: b["seats"][0])
             primary_block = ordered[0]
             target_owner = primary_block["owner"]
@@ -76,7 +105,9 @@ def _evaluate_once() -> None:
             # Only non-primary block owners initiate merge into the primary owner
             if target_owner != config.MY_ID and target_owner in alive:
                 secondary = max(my_blocks, key=lambda b: b["seats"][0])
-                if secondary["seats"][0] > primary_block["seats"][0]:
+                key = (event_id, secondary["seats"][0], secondary["seats"][1])
+                owned_for = now - _owned_since.get(key, now)
+                if secondary["seats"][0] > primary_block["seats"][0] and owned_for >= MIN_BLOCK_LIFETIME:
                     if ownership.request_merge(
                         event_id,
                         list(secondary["seats"]),
