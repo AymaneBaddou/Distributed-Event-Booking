@@ -29,3 +29,17 @@ def send_block(target_id, event_id, seat_range):
     log("TRANSFER", direction="out", to=target_id, eventId=event_id,
         seats=list(seat_range), ok=ok)
     return ok
+
+
+def copy_block(target_id, event_id, seat_range):
+    """Send a COPY of a block I keep owning (e.g. to a new backup after
+    failover). The block is frozen only while it is being sent."""
+    data = store.export_block(event_id, seat_range)
+    try:
+        reply = net.send(target_id, "/data/transfer", data, timeout=TRANSFER_TIMEOUT)
+    finally:
+        store.unfreeze_block(event_id, seat_range)
+    ok = bool(reply and reply.get("ack"))
+    log("TRANSFER", direction="copy", to=target_id, eventId=event_id,
+        seats=list(seat_range), ok=ok)
+    return ok
