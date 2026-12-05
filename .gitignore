@@ -8,3 +8,4 @@ logs/
 data/state_node*.json
 *.json.out
 merged.log
+data/state_node*.json*
