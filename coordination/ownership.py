@@ -12,7 +12,7 @@ import config
 import logger
 import net
 from coordination import election
-from data import store
+from data import store, transfer
 
 PREPARE_TIMEOUT = 2.5       # Extra room for export_block + /data/transfer
 DECISION_TIMEOUT = 1.0      # Timeout for /map/commit and /map/abort
@@ -285,7 +285,7 @@ def _apply_change_locked(change: dict, new_version: int) -> None:
         updated_blocks = []
         for blk in _map["events"].get(ev_id, []):
             if blk["owner"] == src and blk["seats"] == seats:
-                new_backup = blk["backup"] if blk["backup"] != dst else _pick_backup(dst)
+                new_backup = change.get("newBackup", blk["backup"])
                 updated_blocks.append({
                     "seats": list(seats),
                     "owner": dst,
@@ -432,12 +432,20 @@ def _enqueue_merge(event_id: str, seats: list[int], from_node: int, to_node: int
     with _lock:
         if key in _in_flight_keys:
             return False
+        blk = next((b for b in _map["events"].get(event_id, [])
+                    if b["owner"] == from_node and b["seats"] == list(seats)), None)
+        if blk is None:
+            return False
+        # Decided once here so every node applies the same map.
+        # If the old backup becomes the owner, the old owner (which has the data) becomes backup.
+        new_backup = blk["backup"] if blk["backup"] != to_node else from_node
         change = {
             "type": "MERGE",
             "eventId": event_id,
             "seats": list(seats),
             "from": from_node,
             "to": to_node,
+            "newBackup": new_backup,
         }
         if not _validate_change_locked(change):
             return False
@@ -524,34 +532,51 @@ def _local_commit(tx_id: str) -> None:
     ev_id = change.get("eventId")
     logger.log("MAP_COMMIT", txId=tx_id, change=ctype, eventId=ev_id, version=new_version)
 
-    if ctype == "SPLIT":
-        logger.log("SPLIT", eventId=ev_id, seats=change["seats"], fromNode=change["from"], toNode=change["to"])
-        if change.get("from") == config.MY_ID:
-            try:
-                store.drop_block(ev_id, change["seats"])
-            except Exception:
-                pass
+    me = config.MY_ID
+    seats = change.get("seats")
 
-    elif ctype == "MERGE":
-        logger.log("MERGE", eventId=ev_id, seats=change["seats"], fromNode=change["from"], toNode=change["to"])
-        if change.get("from") == config.MY_ID:
-            try:
-                store.drop_block(ev_id, change["seats"])
-            except Exception:
-                pass
+    def new_backup_of_block():
+        """Backup of the changed block, read from the map we just updated."""
+        where = lookup(ev_id, seats[0]) if seats else None
+        return where["backup"] if where else None
+
+    def copy_in_background(target):
+        """Give a new backup its copy without delaying the commit reply."""
+        threading.Thread(target=transfer.copy_block,
+                         args=(target, ev_id, seats), daemon=True).start()
+
+    if ctype in ("SPLIT", "MERGE"):
+        logger.log(ctype, eventId=ev_id, seats=seats, fromNode=change["from"], toNode=change["to"])
+        backup = new_backup_of_block()
+        try:
+            if change.get("from") == me:
+                if backup == me:
+                    # Old owner becomes the backup of the moved block: keep its copy
+                    store.unfreeze_block(ev_id, seats)
+                else:
+                    # Data now lives on the new owner (and its backup)
+                    store.drop_block(ev_id, seats)
+            if change.get("to") == me and backup not in (None, me, change.get("from")):
+                # The new backup never had this block: send it a copy
+                copy_in_background(backup)
+        except Exception:
+            pass
 
     elif ctype == "FAILOVER":
         logger.log(
             "FAILOVER",
             eventId=ev_id,
-            seats=change["seats"],
+            seats=seats,
             deadNode=change["deadNode"],
             newOwner=change["newOwner"],
             newBackup=change.get("newBackup"),
         )
-        if change.get("newOwner") == config.MY_ID and change.get("deadNode") != config.MY_ID:
+        if change.get("newOwner") == me and change.get("deadNode") != me:
             try:
-                store.promote_backup(ev_id, change["seats"])
+                store.promote_backup(ev_id, seats)
+                if change.get("newBackup") not in (None, me):
+                    # The fresh backup has no data yet: send it a copy
+                    copy_in_background(change["newBackup"])
             except Exception:
                 pass
 
