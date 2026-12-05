@@ -12,6 +12,7 @@ HEARTBEAT_INTERVAL = 1.0      # Coordinator sends heartbeats every 1 s
 DEAD_TIMEOUT = 3.0            # Node declared dead after 3 s of silence
 ELECTION_RPC_TIMEOUT = 0.8    # Timeout for /election/election replies
 COORDINATOR_WAIT = 1.5        # Wait for higher node to broadcast COORDINATOR
+MAJORITY = len(config.NODES) // 2 + 1   # 2 of 3: needed to act (prevents split brain)
 
 _lock = threading.RLock()
 _coordinator_id: Optional[int] = None
@@ -19,6 +20,7 @@ _alive: set[int] = set()
 _last_seen: dict[int, float] = {}
 _election_in_progress: bool = False
 _started: bool = False
+_coord_view: set[int] = set()   # alive set reported by the coordinator in its heartbeats
 
 # Optional hooks registered by ownership.py (keeps module coupling clean)
 _on_node_dead: Optional[Callable[[int], None]] = None
@@ -42,14 +44,47 @@ def set_callbacks(
             _on_stale_version = on_stale_version
 
 
-def coordinator_id() -> Optional[int]:
+def _raw_coordinator_id() -> Optional[int]:
+    """Coordinator as this node believes it, without the quorum check (internal use)."""
     with _lock:
         return _coordinator_id
 
 
 def alive_nodes() -> set[int]:
+    """Nodes this node currently knows to be alive (itself included).
+
+    - Coordinator: its own heartbeat-based view.
+    - Follower with a live coordinator: the view the coordinator sent in its
+      last heartbeat (followers only hear from the coordinator).
+    - Otherwise: only peers heard from within DEAD_TIMEOUT.
+    """
+    now = time.monotonic()
+    me = config.MY_ID
     with _lock:
-        return set(_alive)
+        coord = _coordinator_id
+        if coord == me:
+            return set(_alive) | {me}
+        if coord is not None and now - _last_seen.get(coord, 0.0) <= DEAD_TIMEOUT:
+            return set(_coord_view) | {me, coord}
+        return {me} | {p for p in _peer_ids()
+                       if p in _alive and now - _last_seen.get(p, 0.0) <= DEAD_TIMEOUT}
+
+
+def has_quorum() -> bool:
+    """True if this node can see a majority of the cluster."""
+    return len(alive_nodes()) >= MAJORITY
+
+
+def coordinator_id() -> Optional[int]:
+    """Coordinator, or None if this node cannot see a majority.
+
+    A node cut off from the majority must not act on a coordinator's
+    authority (no 2PC, no failover): the majority side elects its own.
+    """
+    raw = _raw_coordinator_id()
+    if raw is None or not has_quorum():
+        return None
+    return raw
 
 
 def mark_peer_alive(peer_id: int) -> None:
@@ -102,6 +137,18 @@ def _become_coordinator() -> None:
     for pid, res in replies.items():
         if res is not None:
             mark_peer_alive(pid)
+        else:
+            mark_peer_dead(pid, reason="no_reply_to_coordinator")
+
+    # Nodes that died BEFORE we became coordinator were reported while we were
+    # a follower, so nobody failed them over. Do it now (idempotent).
+    if _on_node_dead is not None:
+        with _lock:
+            already_dead = [p for p in _peer_ids() if p not in _alive]
+        for pid in already_dead:
+            threading.Thread(target=_on_node_dead, args=(pid,), daemon=True).start()
+    if not has_quorum():
+        logger.log("NO_QUORUM", nodeId=config.MY_ID, alive=sorted(alive_nodes()))
 
 
 def trigger_election() -> None:
@@ -173,7 +220,7 @@ def _monitor_loop() -> None:
     while True:
         time.sleep(0.25)
         now = time.monotonic()
-        coord = coordinator_id()
+        coord = _raw_coordinator_id()
 
         if coord == config.MY_ID:
             if now - last_hb_sent >= HEARTBEAT_INTERVAL:
@@ -183,7 +230,8 @@ def _monitor_loop() -> None:
                 except Exception:
                     ver = 0
 
-                payload = {"coordinatorId": config.MY_ID, "mapVersion": ver}
+                payload = {"coordinatorId": config.MY_ID, "mapVersion": ver,
+                           "alive": sorted(alive_nodes())}
                 for pid in _peer_ids():
                     res = net.send(pid, "/election/heartbeat", payload, timeout=0.6)
                     if res is not None:
@@ -283,10 +331,17 @@ def register_routes(app) -> None:
             trigger_election()
             return jsonify({"ok": True})
 
+        view = data.get("alive")
+        if isinstance(view, list) and len(set(view) | {coord}) < MAJORITY:
+            # Sender is a coordinator cut off from the majority: do not follow it
+            return jsonify({"ok": True, "ignored": "no_quorum"})
+
         stale_cb = None
         local_version = 0
         with _lock:
-            global _coordinator_id, _election_in_progress
+            global _coordinator_id, _election_in_progress, _coord_view
+            if isinstance(view, list):
+                _coord_view = {int(v) for v in view if v in config.NODES}
             _coordinator_id = coord
             _election_in_progress = False
             _alive.add(coord)
