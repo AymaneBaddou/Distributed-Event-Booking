@@ -17,7 +17,7 @@ from flask import jsonify, request
 
 import config
 import net
-from coordination import ownership
+from coordination import election, ownership
 from data import store
 from data.replication import replicate
 from logger import log
@@ -28,6 +28,25 @@ def _redirect(owner):
     log("REDIRECT", to=owner, path=request.path)
     return jsonify(owner=owner, ownerAddr=f"http://{host}:{port}",
                    mapVersion=ownership.version()), 307
+
+
+MAJORITY = len(config.NODES) // 2 + 1   # 2 of 3 nodes
+
+
+def _has_quorum():
+    """True if this node can see a majority of the cluster (itself included).
+
+    A node cut off from the majority must not accept writes: the majority side
+    may already have moved its seats to another node (failover), and accepting
+    a booking here could sell the same seat twice (split brain).
+    """
+    alive = set(election.alive_nodes()) | {config.MY_ID}
+    return len(alive) >= MAJORITY
+
+
+def _no_quorum():
+    log("NO_QUORUM", path=request.path, alive=sorted(election.alive_nodes()))
+    return jsonify(error="NO_QUORUM", detail="node cannot see a majority of the cluster"), 503
 
 
 def _bad_request(msg):
@@ -88,6 +107,8 @@ def register_routes(app):
             store.create_event(event_id, name, total)
             return jsonify(eventId=event_id)
 
+        if not _has_quorum():
+            return _no_quorum()
         ownership.register_event(event_id, total)
         result = store.create_event(event_id, name, total)
         # Every node learns the event; seat data is authoritative only on
@@ -103,6 +124,8 @@ def register_routes(app):
         except (KeyError, ValueError, TypeError):
             return _bad_request("need requestId, eventId and integer seatId")
         user_id = d.get("userId")
+        if not _has_quorum():
+            return _no_quorum()
 
         where = ownership.lookup(event_id, seat_id)
         if where is None:
@@ -124,6 +147,8 @@ def register_routes(app):
         request_id, booking_id = d.get("requestId"), d.get("bookingId")
         if not request_id or not booking_id:
             return _bad_request("need requestId and bookingId")
+        if not _has_quorum():
+            return _no_quorum()
 
         loc = store.booking_location(booking_id)        # "E1-7-ab12cd" -> ("E1", 7)
         if loc is None:
