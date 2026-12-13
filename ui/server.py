@@ -117,8 +117,9 @@ def cluster():
 def create():
     d = request.get_json(force=True)
     node, event, seats = int(d.get("node", 1)), d.get("eventId", "E1"), int(d.get("totalSeats", 100))
+    name = (d.get("name") or event).strip()
     status, body = post(node, "/events/create", {"requestId": str(uuid.uuid4()), "eventId": event,
-                                                   "name": event, "totalSeats": seats}, timeout=8)
+                                                   "name": name, "totalSeats": seats}, timeout=8)
     note("ok" if status == 200 else "err", f"Create {event} ({seats} seats) on node {node} → {status} {body}")
     return jsonify(status=status, body=body)
 
@@ -133,6 +134,17 @@ def book():
     route = " → ".join(f"node {h}" for h in hops)
     kind = "ok" if status == 200 else "err"
     note(kind, f"{payload['userId']} books seat {payload['seatId']} via {route} → {status} {body}")
+    return jsonify(status=status, body=body, hops=hops)
+
+
+@app.post("/api/cancel")
+def cancel():
+    d = request.get_json(force=True)
+    node = int(d.get("node", 1))
+    payload = {"requestId": str(uuid.uuid4()), "bookingId": d.get("bookingId", "")}
+    status, body, hops = post_following_redirect(node, "/cancel", payload)
+    route = " → ".join(f"node {h}" for h in hops)
+    note("ok" if status == 200 else "err", f"Cancel {payload['bookingId']} via {route} → {status} {body}")
     return jsonify(status=status, body=body, hops=hops)
 
 
