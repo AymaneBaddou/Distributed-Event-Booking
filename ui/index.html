@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DEBS – Distributed Event Booking</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap">
+<style>
+  :root {
+    --ink: #14213D; --paper: #F7F6F2; --card: #FFFFFF; --line: #E3E1DA; --soft: #5A6475;
+    --n1: #3B6FB6; --n2: #D9733A; --n3: #2A9D8F; --bad: #C0392B; --good: #2E8B57;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: Inter, Arial, sans-serif; background: var(--paper); color: var(--ink); font-size: 14px; }
+  h1, h2, h3 { font-family: "Space Grotesk", Arial, sans-serif; margin: 0; }
+  header { display: flex; align-items: baseline; gap: 16px; padding: 20px 32px; border-bottom: 1px solid var(--line); background: var(--card); }
+  header h1 { font-size: 26px; }
+  header .sub { color: var(--soft); }
+  header .right { margin-left: auto; display: flex; gap: 10px; align-items: center; color: var(--soft); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--good); display: inline-block; }
+  .dot.off { background: var(--bad); }
+  main { padding: 24px 32px; display: grid; gap: 20px; grid-template-columns: 1fr 360px; max-width: 1400px; margin: 0 auto; }
+  .nodes { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; }
+  .card h2 { font-size: 17px; margin-bottom: 12px; }
+  .node { border-top: 5px solid var(--c); }
+  .node.down { opacity: .55; }
+  .node .top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .node .name { font-family: "Space Grotesk"; font-weight: 700; font-size: 18px; }
+  .host { color: var(--soft); font-size: 12px; margin-bottom: 10px; }
+  .pill { font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: #EEF0F4; }
+  .pill.coord { background: var(--ink); color: #fff; }
+  .pill.bad { background: #FBE7E5; color: var(--bad); }
+  .pill.down { background: #E9E9E9; color: #666; }
+  .kv { display: grid; grid-template-columns: 110px 1fr; row-gap: 4px; margin-bottom: 12px; }
+  .kv span:nth-child(odd) { color: var(--soft); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  button { font: inherit; font-weight: 600; border: 1px solid var(--line); background: var(--card); color: var(--ink);
+           padding: 7px 12px; border-radius: 8px; cursor: pointer; }
+  button:hover { border-color: var(--ink); }
+  button.primary { background: var(--ink); color: #fff; border-color: var(--ink); }
+  button.danger { color: var(--bad); }
+  input, select { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; width: 80px; background: #fff; }
+  label { color: var(--soft); font-size: 12px; display: flex; flex-direction: column; gap: 3px; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--soft); margin-bottom: 12px; font-size: 12px; }
+  .sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; vertical-align: -2px; margin-right: 5px; }
+  .seats { display: grid; grid-template-columns: repeat(20, 1fr); gap: 4px; }
+  .seat { aspect-ratio: 1; border-radius: 4px; font-size: 9px; display: grid; place-items: center;
+          border: 2px solid var(--c); color: var(--c); background: #fff; }
+  .seat.booked { background: var(--c); color: #fff; }
+  .seat.na { border-color: #BBB; color: #999; background: repeating-linear-gradient(45deg,#eee 0 3px,#fff 3px 6px); }
+  .blocks { margin-top: 14px; display: flex; flex-direction: column; gap: 4px; color: var(--soft); font-size: 13px; }
+  .side { display: flex; flex-direction: column; gap: 16px; }
+  .action + .action { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 14px; }
+  .action h3 { font-size: 14px; margin-bottom: 4px; }
+  .action p { margin: 0 0 8px; color: var(--soft); font-size: 12px; }
+  .log { grid-column: 1 / -1; }
+  .log ul { list-style: none; margin: 0; padding: 0; font-family: ui-monospace, Menlo, monospace; font-size: 12px; max-height: 220px; overflow: auto; }
+  .log li { padding: 4px 0; border-bottom: 1px dashed var(--line); }
+  .log .ok { color: var(--good); } .log .err { color: var(--bad); } .log .info { color: var(--soft); }
+  .empty { color: var(--soft); padding: 30px 0; text-align: center; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } .nodes { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>DEBS</h1>
+  <span class="sub">Distributed Event Booking System · Group 3</span>
+  <span class="right"><span class="dot" id="live"></span><span id="liveText">connecting…</span> · map version <b id="ver">–</b></span>
+</header>
+
+<main>
+  <section class="nodes" id="nodes"></section>
+
+  <section class="card">
+    <div class="row" style="justify-content:space-between;margin-bottom:10px">
+      <h2 style="margin:0">Seat map</h2>
+      <select id="eventSel" style="width:auto"></select>
+    </div>
+    <div class="legend">
+      <span><i class="sw" style="background:var(--n1)"></i>Owned by node 1</span>
+      <span><i class="sw" style="background:var(--n2)"></i>Owned by node 2</span>
+      <span><i class="sw" style="background:var(--n3)"></i>Owned by node 3</span>
+      <span>Filled = booked · outline = free</span>
+    </div>
+    <div class="seats" id="seats"><div class="empty">No event yet: create one on the right.</div></div>
+    <div class="blocks" id="blocks"></div>
+  </section>
+
+  <aside class="card side">
+    <div>
+      <div class="action">
+        <h3>1 · Create an event</h3>
+        <p>Registered in the ownership map on every node (2PC).</p>
+        <div class="row">
+          <label>Event<input id="cEvent" value="E1"></label>
+          <label>Seats<input id="cSeats" type="number" value="100"></label>
+          <label>On node<select id="cNode"><option>1</option><option>2</option><option>3</option></select></label>
+          <button class="primary" onclick="act('create',{eventId:v('cEvent'),totalSeats:+v('cSeats'),node:+v('cNode')})">Create</button>
+        </div>
+      </div>
+      <div class="action">
+        <h3>2 · Book a seat</h3>
+        <p>Any node accepts the request and redirects it to the seat's owner.</p>
+        <div class="row">
+          <label>Name<input id="bUser" value="alice"></label>
+          <label>Seat<input id="bSeat" type="number" value="10"></label>
+          <label>Via node<select id="bNode"><option>1</option><option selected>2</option><option>3</option></select></label>
+          <button class="primary" onclick="act('book',{eventId:ev(),seatId:+v('bSeat'),userId:v('bUser'),node:+v('bNode')})">Book</button>
+        </div>
+      </div>
+      <div class="action">
+        <h3>3 · Race for one seat</h3>
+        <p>Many clients at once: exactly one wins.</p>
+        <div class="row">
+          <label>Seat<input id="rSeat" type="number" value="5"></label>
+          <label>Clients<input id="rN" type="number" value="10"></label>
+          <button onclick="act('race',{eventId:ev(),seatId:+v('rSeat'),clients:+v('rN')})">Start race</button>
+        </div>
+      </div>
+      <div class="action">
+        <h3>4 · Flash-sale load</h3>
+        <p>~40 bookings/s for 20 s: the busy event splits, then merges back.</p>
+        <div class="row">
+          <button onclick="act('load',{eventId:ev(),seconds:20,rps:40})">Send load</button>
+          <span id="loadInfo" style="color:var(--soft)"></span>
+        </div>
+      </div>
+      <div class="action">
+        <h3>5 · Failures</h3>
+        <p>Use <b>Crash</b> or <b>Cut off</b> on a node card above. Restart a crashed node with <code>vm.sh start-node N</code>.</p>
+      </div>
+    </div>
+  </aside>
+
+  <section class="card log">
+    <h2>Activity</h2>
+    <ul id="log"></ul>
+  </section>
+</main>
+
+<script>
+const v = id => document.getElementById(id).value;
+const ev = () => document.getElementById('eventSel').value || v('cEvent');
+let state = null;
+
+async function act(kind, body) {
+  await fetch('/api/' + kind, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  refresh();
+}
+
+function nodeCard(id, st, mapVersion) {
+  const c = `var(--n${id})`;
+  if (!st) return `<div class="card node down" style="--c:${c}">
+      <div class="top"><span class="name">Node ${id}</span><span class="pill down">Down</span></div>
+      <div class="host">${HOSTS[id] || ''}</div>
+      <div class="kv"><span>State</span><span>not responding</span></div></div>`;
+  const cut = (st.network && st.network.blocked || []).length > 0;
+  let pill = st.coordinator === id ? '<span class="pill coord">Coordinator</span>' : '<span class="pill">Follower</span>';
+  if (st.coordinator === null) pill = '<span class="pill bad">No quorum</span>';
+  const load = Object.entries(st.load || {}).map(([e, r]) => `${e}: ${r}/s`).join(', ') || '–';
+  const stale = st.mapVersion < mapVersion ? ' (behind)' : '';
+  return `<div class="card node" style="--c:${c}">
+    <div class="top"><span class="name">Node ${id}</span>${pill}</div>
+    <div class="host">${HOSTS[id] || ''}</div>
+    <div class="kv">
+      <span>Sees alive</span><span>${st.alive.join(', ')}</span>
+      <span>Coordinator</span><span>${st.coordinator ?? 'none'}</span>
+      <span>Map version</span><span>${st.mapVersion}${stale}</span>
+      <span>Load</span><span>${load}</span>
+      <span>Network</span><span>${cut ? 'cut off from ' + st.network.blocked.join(', ') : 'connected'}</span>
+    </div>
+    <div class="row">
+      <button class="danger" onclick="act('crash',{node:${id}})">Crash</button>
+      ${cut ? `<button onclick="act('partition',{node:${id},blocked:false})">Reconnect</button>`
+            : `<button onclick="act('partition',{node:${id},blocked:true})">Cut off</button>`}
+    </div></div>`;
+}
+
+const HOSTS = {1: 'svm-11 · port 5001', 2: 'svm-11-2 · port 5002', 3: 'svm-11-3 · port 5003'};
+
+function render(s) {
+  const ver = (s.map && s.map.version) || 0;
+  document.getElementById('ver').textContent = ver;
+  document.getElementById('nodes').innerHTML = [1, 2, 3].map(i => nodeCard(i, s.nodes[i], ver)).join('');
+
+  const sel = document.getElementById('eventSel');
+  const ids = Object.keys((s.map && s.map.events) || {});
+  const cur = sel.value;
+  sel.innerHTML = ids.map(e => `<option ${e === cur ? 'selected' : ''}>${e}</option>`).join('');
+  const eid = sel.value;
+  const blocks = eid ? s.map.events[eid] : null;
+  const info = eid ? s.events[eid] : null;
+  if (!blocks || !info) {
+    document.getElementById('seats').innerHTML = '<div class="empty">No event yet: create one on the right.</div>';
+    document.getElementById('blocks').innerHTML = '';
+  } else {
+    const free = new Set(info.freeSeats), na = new Set(info.unavailableSeats || []);
+    const ownerOf = seat => (blocks.find(b => b.seats[0] <= seat && seat <= b.seats[1]) || {}).owner;
+    let html = '';
+    for (let seat = 1; seat <= info.totalSeats; seat++) {
+      const o = ownerOf(seat);
+      const cls = na.has(seat) ? 'na' : (free.has(seat) ? '' : 'booked');
+      html += `<div class="seat ${cls}" style="--c:var(--n${o})" title="Seat ${seat} · owner node ${o}">${seat}</div>`;
+    }
+    document.getElementById('seats').innerHTML = html;
+    document.getElementById('blocks').innerHTML = blocks.map(b =>
+      `<div><i class="sw" style="background:var(--n${b.owner})"></i>Seats ${b.seats[0]}–${b.seats[1]} · owner node ${b.owner} · backup node ${b.backup ?? 'none'}</div>`).join('')
+      + `<div>${info.booked} booked · ${info.freeSeats.length} free${na.size ? ' · ' + na.size + ' unreachable' : ''}</div>`;
+  }
+
+  document.getElementById('log').innerHTML = s.log.map(l =>
+    `<li class="${l.kind}">${l.t}  ${l.text.replace(/</g, '&lt;')}</li>`).join('') || '<li class="info">Nothing yet.</li>';
+  document.getElementById('loadInfo').textContent = s.load.running ? `running… ${s.load.sent} sent` : '';
+}
+
+async function refresh() {
+  try {
+    const r = await fetch('/api/cluster');
+    state = await r.json();
+    render(state);
+    document.getElementById('live').classList.remove('off');
+    document.getElementById('liveText').textContent = 'live';
+  } catch (e) {
+    document.getElementById('live').classList.add('off');
+    document.getElementById('liveText').textContent = 'dashboard server not reachable';
+  }
+}
+refresh();
+setInterval(refresh, 1000);
+</script>
+</body>
+</html>
