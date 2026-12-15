@@ -1,15 +1,3 @@
-"""DEBS dashboard: a small web UI that shows the cluster live and runs the demo scenarios.
-
-It is NOT one of the 3 cluster nodes: it is a client that only talks to the
-nodes' public HTTP endpoints (/status, /map, /events, /book, /admin/...).
-The browser talks only to this server, which forwards to the nodes, so no
-node code had to change (and the browser never has to reach the VMs itself).
-
-Run (from the project root):
-    LOCAL=1 python3 ui/server.py          # nodes on this machine (ports 5001-5003)
-    python3 ui/server.py                  # on svm-11, nodes on the 3 VMs
-Then open http://localhost:8093   (UI_PORT changes the port)
-"""
 import os
 import sys
 import threading
