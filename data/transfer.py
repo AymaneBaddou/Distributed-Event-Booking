@@ -1,15 +1,3 @@
-"""Moving a seat block to another node (owner: Mariam).
-
-Aymane's 2PC calls these during a SPLIT or MERGE, on the OLD owner:
-
-    on PREPARE:  ok = transfer.send_block(target, event_id, [first, last])
-                 vote YES if ok else NO
-    on COMMIT:   store.drop_block(event_id, [first, last])
-    on ABORT:    store.unfreeze_block(event_id, [first, last])
-
-On FAILOVER, the new owner (the old backup) calls
-store.promote_backup(event_id, [first, last]).
-"""
 import net
 from data import store
 from logger import log
