@@ -1,12 +1,3 @@
-"""End-to-end test of the data layer on 3 local nodes (owner: Mariam).
-
-Run from the project root on your Mac:
-    python3 data/test_data.py
-
-It starts 3 nodes with LOCAL=1, checks booking, conflicts, redirects,
-dedup, cancel, replication to the backup, the cluster view, restart
-persistence and block transfer, then stops everything.
-"""
 import os
 import subprocess
 import sys
