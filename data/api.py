@@ -1,18 +1,3 @@
-"""Client-facing endpoints (owner: Mariam).
-
-Every write is handled only by the OWNER of the seat's block (from Aymane's
-ownership map). Any other node answers 307 with the owner's address, and the
-client retries there. After a successful change the owner replicates it to the
-block's backup BEFORE answering the client.
-
-Endpoints
----------
-POST /events/create   {requestId, eventId, name, totalSeats}
-POST /book            {requestId, eventId, seatId, userId}
-POST /cancel          {requestId, bookingId}
-GET  /events          ?scope=local (default, this node's copy)
-                      ?scope=cluster (each seat read from its current owner)
-"""
 from flask import jsonify, request
 
 import config
@@ -100,8 +85,7 @@ def register_routes(app):
 
         if d.get("fromPeer"):
             # Another node created the event and is telling us about it.
-            # Only register it in the map if our map does not know it yet
-            # (with Aymane's 2PC CREATE the map is already updated).
+            # Only register it in the map if our map does not know it yثف
             if ownership.lookup(event_id, 1) is None:
                 ownership.register_event(event_id, total)
             store.create_event(event_id, name, total)
