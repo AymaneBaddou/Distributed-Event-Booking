@@ -1,23 +1,3 @@
-"""Seat and booking state for the seat blocks this node owns or backs up.
-
-Owner: Mariam (data layer).
-
-Main ideas
-----------
-* Every node keeps the same four tables below. The OWNERSHIP MAP (Aymane's
-  coordination layer) decides which node is allowed to answer for a seat;
-  this module only stores data and applies operations.
-* A backup keeps its copy of a block in the SAME tables as the owner. So when
-  the owner dies, the backup already holds the data and promote_backup()
-  only has to check it.
-* Booking ids contain their event and seat ("E1-7-a3f9c2"), so a cancel can
-  be routed to the right block from the booking id alone.
-* All reads and writes happen under _lock, because Flask serves each request
-  in its own thread (two clients booking the same seat at the same moment
-  must be serialized - this is what prevents double booking).
-* After every change the tables are written to data/state_node<ID>.json and
-  loaded again at start, so a restarted node keeps its data.
-"""
 import json
 import os
 import threading
@@ -30,9 +10,7 @@ from flask import jsonify, request
 import config
 from logger import log
 
-# ---------------------------------------------------------------------------
-# State (one copy per node process)
-# ---------------------------------------------------------------------------
+
 _lock = threading.RLock()        # re-entrant: _save() is called while holding it
 
 events = {}      # event_id -> {"name": str, "totalSeats": int}
@@ -46,9 +24,6 @@ _requests = defaultdict(deque)   # event_id -> arrival timestamps (for load_stat
 LOAD_WINDOW = 5.0                # seconds used by load_stats()
 
 
-# ---------------------------------------------------------------------------
-# Small helpers
-# ---------------------------------------------------------------------------
 def _state_file():
     return os.path.join(os.path.dirname(os.path.abspath(__file__)),
                         f"state_node{config.MY_ID}.json")
@@ -119,9 +94,6 @@ def _load():
     log("STATE_LOADED", events=len(events), seats=len(seats), bookings=len(bookings))
 
 
-# ---------------------------------------------------------------------------
-# Client operations (called by api.py on the OWNER of the seat)
-# ---------------------------------------------------------------------------
 def create_event(event_id, name, total_seats):
     """Add an event with all seats free. Calling it twice is harmless."""
     with _lock:
@@ -209,9 +181,6 @@ def local_seat_state():
         }
 
 
-# ---------------------------------------------------------------------------
-# Replication (backup side)
-# ---------------------------------------------------------------------------
 def apply_replica(op):
     """Apply an operation the owner already performed (primary-backup).
 
@@ -242,10 +211,6 @@ def apply_replica(op):
     log("REPLICA_APPLIED", op=kind, eventId=op.get("eventId"), bookingId=op.get("bookingId"))
     return True
 
-
-# ---------------------------------------------------------------------------
-# Block moves (called by Aymane's 2PC during SPLIT / MERGE / FAILOVER)
-# ---------------------------------------------------------------------------
 def export_block(event_id, seat_range):
     """FREEZE seats [first, last] of an event and return their data.
 
@@ -332,9 +297,6 @@ def load_stats():
         return stats
 
 
-# ---------------------------------------------------------------------------
-# Node-to-node endpoints of the data layer
-# ---------------------------------------------------------------------------
 def register_routes(app):
     @app.post("/data/replicate")
     def replicate_route():
